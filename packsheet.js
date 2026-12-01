@@ -1,0 +1,301 @@
+/* =====================================================================
+   DAILY PACK SHEET + DELECTA PACKING INSTRUCTIONS
+   Every morning Leonard or Christiaan picks the cultivar, the markets of the day and which count goes to which market.
+   Box, packaging, inside and boxes per pallet come from Master Data – Farm (Pack Specs); every line can be changed.
+   The sheet is printed (A4 landscape, usually 6 copies) for the pack line and signed "read & understood".
+   Rules and Delecta PIs arrive with 'lists' (APP.lists.pack). Saved sheets: record type 'packsheet'.
+   ===================================================================== */
+var PK = null;          // draft being made on this device
+var PKTAB = 'sheet';    // sheet | pis | specs
+
+(function () {
+  var s = document.createElement('style');
+  s.textContent =
+    '#pkPrint{display:none}' +
+    '.pkgrid td{height:46px;font-size:17px}.pkgrid td.on{background:#1f5f2e;color:#fff;font-weight:bold}' +
+    '.pkgrid th{font-size:14px}.pkl td{font-size:15px;height:40px;text-align:center}.pkl td.l{text-align:left;padding:2px 6px}' +
+    '.pkm-0{background:#e6f0ff}.pkm-1{background:#ffe9e9}.pkm-2{background:#e9f7e9}.pkm-3{background:#f3f3f3}.pkm-4{background:#fff4d6}.pkm-5{background:#efe6ff}' +
+    '.pktabs{display:flex;gap:8px;margin-bottom:10px}.pktabs .k{flex:1;height:50px;font-size:17px}' +
+    '.pis div{padding:9px 0;border-top:1px solid #eee;font-size:15px}.pis a{color:#1f5f2e;font-weight:bold}' +
+    '@media print{@page{size:A4 landscape;margin:9mm}body{background:#fff}.bar,.view,#ov{display:none!important}#pkPrint{display:block}' +
+    '#pkPrint .pg{page-break-after:always}#pkPrint .pg:last-child{page-break-after:auto}}' +
+    '#pkPrint{font-family:Arial,Helvetica,sans-serif;color:#000}#pkPrint h1{font-size:28px;text-align:left;margin:0 0 6px}' +
+    '#pkPrint .ph{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 18px;font-size:16px;margin:0 0 10px}#pkPrint .ph b{font-size:20px}' +
+    '#pkPrint table{width:100%;border-collapse:collapse;table-layout:auto}#pkPrint th,#pkPrint td{border:1px solid #000;padding:9px 5px;font-size:17px;height:auto;text-align:center;cursor:default}' +
+    '#pkPrint th{background:#e4e4e4}#pkPrint td.c{font-weight:bold;font-size:22px}#pkPrint .pf{display:flex;gap:10px;margin-top:10px;align-items:flex-start}' +
+    '#pkPrint .pf table td,#pkPrint .pf table th{font-size:13px;padding:4px}#pkPrint .st{font-size:11px;margin-top:8px;border-top:1px dashed #555;padding-top:5px}';
+  document.head.appendChild(s);
+  var p = document.createElement('div'); p.id = 'pkPrint'; document.body.appendChild(p);
+  var v = document.createElement('div'); v.className = 'view'; v.id = 'v-pk';
+  v.innerHTML = '<div class="paper"><h1>Packing instructions</h1><div id="pkBody"></div></div>';
+  var before = document.getElementById('v-out'); before.parentNode.insertBefore(v, before);
+  var tiles = document.querySelector('#v-home .tiles');
+  if (tiles) {
+    var b = document.createElement('button'); b.className = 'tile'; b.onclick = function () { openPack(); };
+    b.innerHTML = '<b>Packing instructions</b><span>Today\'s pack sheet (counts → markets, print for the line) and the latest Delecta instructions</span>';
+    tiles.insertBefore(b, tiles.firstChild);
+  }
+})();
+
+function pkRules() { var p = APP.lists && APP.lists.pack; return p && p.rules ? p.rules : null; }
+function pkPis() { var p = APP.lists && APP.lists.pack; return p && p.pis ? p.pis : []; }
+function pkTomorrow() { var d = new Date(); d.setDate(d.getDate() + 1); return iso(d); }
+function pkCurPI() { var c = pkPis().filter(function (p) { return p.current; }); return c.length ? c[0] : null; } // newest week first
+function pkPiTxt(p) { return p ? 'WK' + p.week + ' V' + p.ver + (p.cult ? ' – ' + p.cult : '') : ''; }
+function pkMarketIx(m) { var r = pkRules(); var i = r ? r.markets.indexOf(m) : -1; return i < 0 ? 5 : i % 6; }
+
+function pkBlank() {
+  var r = pkRules();
+  return { id: uid('PS'), date: iso(), cult: '', block: '', markets: r ? r.markets.slice(0, 1) : [], assign: {}, edits: {}, notes: '', pi: '', saved: false };
+}
+function pkSave() { lsSet('dfqcPack', PK); }
+function openPack(tab) {
+  if (!needUser()) return;
+  if (!PK) PK = lsGet('dfqcPack', null) || pkBlank();
+  if (PK.saved && PK.date < iso()) PK = pkBlank();
+  if (tab) PKTAB = tab;
+  go('pk'); pkDraw();
+}
+
+/* ---- spec lookup: cultivar row first, then the general row ---- */
+function pkSpec(market, count, cult) {
+  var r = pkRules(); if (!r) return null;
+  var c = String(cult || '').toLowerCase(), own = null, all = null;
+  r.specs.forEach(function (s) {
+    if (s.market !== market || String(s.count) !== String(count)) return;
+    if (s.cult && s.cult.toLowerCase() === c) own = own || s;
+    else if (!s.cult) all = all || s;
+  });
+  return own || all;
+}
+function pkSizes() { var r = pkRules(); return r && r.sizes.length ? r.sizes : [30, 28, 25, 23, 20, 18, 15].map(function (c) { return { count: String(c), min: '', max: '' }; }); }
+function pkLines(X) {
+  X = X || PK;
+  return pkSizes().filter(function (z) { return X.assign[z.count]; }).map(function (z) {
+    var m = X.assign[z.count], s = pkSpec(m, z.count, X.cult) || {}, e = (X.edits[z.count] && X.edits[z.count].market === m) ? X.edits[z.count] : {};
+    var g = function (k) { return e[k] != null ? e[k] : (s[k] || ''); };
+    return { count: z.count, size: z.min && z.max ? z.min + '-' + z.max : '', market: m, code: g('code'), box: g('box'), pack: g('pack'), inside: g('inside'), cpp: g('cpp'), nospec: !s.market };
+  });
+}
+
+/* ---- screen ---- */
+function pkDraw() {
+  var b = el('pkBody'); if (!b) return;
+  var tabs = '<div class="pktabs">' + [['sheet', 'Today\'s pack sheet'], ['pis', 'Delecta instructions'], ['specs', 'Fixed specs']].map(function (t) {
+    return '<button class="k' + (PKTAB === t[0] ? ' sel' : '') + '" onclick="PKTAB=\'' + t[0] + '\';pkDraw()">' + t[1] + '</button>';
+  }).join('') + '</div>';
+  if (!pkRules()) { b.innerHTML = tabs + '<div class="banner amber">The pack rules are not loaded yet. Open the app once with signal.' + (APP.lists && APP.lists.pack && APP.lists.pack.error ? '<br>' + esc(APP.lists.pack.error) : '') + '</div>'; return; }
+  if (PKTAB === 'pis') { b.innerHTML = tabs + pkPisHtml(); return; }
+  if (PKTAB === 'specs') { b.innerHTML = tabs + pkSpecsHtml(); return; }
+  b.innerHTML = tabs + pkSheetHtml();
+}
+
+function pkSheetHtml() {
+  var r = pkRules(), cur = pkCurPI(), h = '';
+  if (PK.saved) h += '<div class="banner green">Saved ' + esc(dmy(PK.date)) + ' ' + esc(PK.cult) + '. Changing it makes a new version that must be signed again.</div>';
+  h += notToday(PK.date).replace('not today', PK.date > iso() ? 'tomorrow' : 'not today');
+  h += '<div class="head2">' +
+    '<div class="hf"><b>Date</b><div class="v" onclick="pkAskDate()">' + esc(dmy(PK.date)) + '</div></div>' +
+    '<div class="hf"><b>Cultivar</b><div class="v' + (PK.cult ? '' : ' empty') + '" onclick="pkPickCult()">' + esc(PK.cult || 'Tap to choose') + '</div></div>' +
+    '<div class="hf"><b>Block</b><div class="v' + (PK.block ? '' : ' empty') + '" onclick="pkPickBlock()">' + esc(PK.block || 'Tap to choose') + '</div></div>' +
+    '<div class="hf"><b>Made by</b><div class="v ro">' + esc(APP.user ? APP.user.name : '') + '</div></div></div>';
+  h += '<h2>1. Markets today</h2><div class="chips">' + r.markets.map(function (m, i) {
+    return '<button class="k' + (PK.markets.indexOf(m) >= 0 ? ' sel' : '') + '" onclick="pkTogMarket(' + i + ')">' + esc(m) + '</button>';
+  }).join('') + '</div>';
+  var hasExp = PK.markets.some(function (m) { return /export|delecta/i.test(m); });
+  if (hasExp) h += cur ? '<div class="banner ' + (PK.pi && PK.pi !== pkPiTxt(cur) ? 'amber' : 'grey') + '">Export follows Delecta <b>' + esc(pkPiTxt(cur)) + '</b> (received ' + esc(cur.received) + ')' +
+    (PK.pi && PK.pi !== pkPiTxt(cur) ? '. This sheet was made with ' + esc(PK.pi) + ' – check it and save again.' : '') + ' · <a href="' + esc(cur.url) + '" target="_blank">open PDF</a></div>'
+    : '<div class="banner amber">No Delecta packing instruction found for this season.</div>';
+  if (!PK.markets.length) return h + '<div class="banner amber">Tap at least one market.</div>';
+  h += '<h2>2. Which market gets each count?</h2><table class="pkgrid"><tr><th style="width:80px">Count</th><th style="width:90px">Size mm</th>' +
+    PK.markets.map(function (m) { return '<th>' + esc(m) + '</th>'; }).join('') + '<th style="width:110px">Not packed</th></tr>' +
+    pkSizes().map(function (z) {
+      var a = PK.assign[z.count] || '';
+      return '<tr><td class="nr">' + esc(z.count) + '</td><td class="nr" style="font-size:15px">' + esc(z.min ? z.min + '-' + z.max : '') + '</td>' +
+        PK.markets.map(function (m) { return '<td class="' + (a === m ? 'on' : '') + '" onclick="pkSet(\'' + z.count + '\',' + JSON.stringify(m).replace(/"/g, '&quot;') + ')">' + (a === m ? '✓' : '') + '</td>'; }).join('') +
+        '<td class="' + (!a ? 'ok' : '') + '" onclick="pkSet(\'' + z.count + '\',\'\')">' + (!a ? '–' : '') + '</td></tr>';
+    }).join('') + '</table>';
+  var L = pkLines();
+  h += '<h2>3. Packaging (tap a line to change it)</h2>';
+  h += L.length ? '<table class="pkl"><tr><th style="width:60px">Count</th><th>Market</th><th style="width:70px">Code</th><th>Box</th><th>Packaging</th><th>Inside</th><th style="width:80px">Per pallet</th></tr>' +
+    L.map(function (l) {
+      return '<tr class="pkm-' + pkMarketIx(l.market) + '" onclick="pkEdit(\'' + l.count + '\')"><td><b>' + esc(l.count) + '</b></td><td>' + esc(l.market) + '</td><td>' + esc(l.code) + '</td><td>' +
+        (l.nospec && !l.box ? '<span style="color:#b00">no spec – tap</span>' : esc(l.box)) + '</td><td>' + esc(l.pack) + '</td><td>' + esc(l.inside) + '</td><td>' + esc(l.cpp) + '</td></tr>';
+    }).join('') + '</table>' : '<div class="banner amber">Tick at least one count.</div>';
+  h += '<h2>4. Notes for the line</h2><textarea id="pkNotes" oninput="PK.notes=this.value;pkSave()" placeholder="e.g. airfreight: shrivel sheets; colour up to PL3 photo 4">' + esc(PK.notes) + '</textarea>';
+  h += '<div class="foot"><div class="msg" id="pkMsg"></div><button class="btn ghost" onclick="pkNew()">New sheet</button>' +
+    '<button class="btn send" onclick="pkFinish()"' + (L.length && PK.cult ? '' : ' disabled') + '>Save &amp; print</button></div>';
+  h += '<p class="note">In the print window choose your printer and set <b>Copies: 6</b>. Landscape A4 is set by the app.</p>';
+  h += pkRecentHtml();
+  return h;
+}
+
+function pkRecentHtml() {
+  var list = pkAllSheets();
+  if (!list.length) return '';
+  return '<h2>Saved pack sheets</h2><div class="list">' + list.slice(0, 12).map(function (s) {
+    var st = s.status && s.status !== 'Current' ? '<span class="pill y">' + esc(s.status.replace(/ by .*/, '')) + '</span> ' : '';
+    var ack = s.ackBy ? '<span class="pill g">read: ' + esc(s.ackBy) + '</span>' : (s.status === 'Current' || !s.status ? '<span class="pill r">not signed yet</span>' : '');
+    return '<div>' + st + '<b>' + esc(dmy(s.date)) + ' · ' + esc(s.cult) + (s.block ? ' ' + esc(s.block) : '') + '</b> · ' + esc((s.markets || []).join(', ')) + ' · by ' + esc(s.by) + ' ' + ack +
+      (s.local ? ' <span class="pill y">on this device</span>' : '') +
+      '<div class="row" style="margin-top:6px"><button class="btn ghost" onclick="pkPrintId(\'' + esc(s.id) + '\')">Print</button>' +
+      (!s.ackBy && (s.status === 'Current' || !s.status) ? '<button class="btn send" style="font-size:17px;padding:12px 18px" onclick="pkAck(\'' + esc(s.id) + '\')">Read &amp; understood – ' + esc(APP.user ? APP.user.name : '') + '</button>' : '') +
+      (s.date >= iso() ? '<button class="btn ghost" onclick="pkOpenId(\'' + esc(s.id) + '\')">Change</button>' : '') + '</div></div>';
+  }).join('') + '</div>';
+}
+
+/* saved sheets from the sheet + ones saved here that have not arrived yet */
+function pkAllSheets() {
+  var srv = (APP.lists && APP.lists.pack && APP.lists.pack.sheets) || [], loc = lsGet('dfqcPackLocal', []), ids = {};
+  var acks = lsGet('dfqcPackAck', {});
+  srv.forEach(function (s) { ids[s.id] = 1; });
+  var all = srv.concat(loc.filter(function (s) { return !ids[s.id] || s.savedAt > (srv.filter(function (x) { return x.id === s.id; })[0] || {}).savedAt; }).map(function (s) { var c = JSON.parse(JSON.stringify(s)); c.local = true; return c; }));
+  var seen = {}; all = all.filter(function (s) { if (seen[s.id] && s.local) return false; seen[s.id] = 1; return true; });
+  all.forEach(function (s) { if (!s.ackBy && acks[s.id]) s.ackBy = acks[s.id]; });
+  return all.sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+}
+
+/* ---- actions ---- */
+function pkAskDate() {
+  popShow('<div class="ptop"><div class="ptitle">Packing date</div></div><input type="date" id="pkD" value="' + esc(PK.date) + '" max="' + pkTomorrow() + '" style="font-size:24px;padding:10px;width:100%">' +
+    '<div class="pbar"><button class="btn ghost" onclick="closePop()">Cancel</button><button class="btn ghost" onclick="pkSetDate(iso())">Today</button><button class="btn ghost" onclick="pkSetDate(pkTomorrow())">Tomorrow</button>' +
+    '<button class="btn send" onclick="pkSetDate(el(\'pkD\').value)">OK</button></div>');
+}
+function pkSetDate(v) { if (!v || v > pkTomorrow()) v = iso(); PK.date = v; pkChanged(); closePop(); pkDraw(); }
+function pkCults() { var r = pkRules(), n = {}; (r ? r.blocks : []).forEach(function (b) { n[b.cult] = 1; }); return Object.keys(n).sort(); }
+function pkPickCult() {
+  var c = pkCults();
+  popShow('<div class="ptop"><div class="ptitle">Cultivar</div><button class="btn ghost" onclick="closePop()">Close</button></div><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))">' +
+    c.map(function (x, i) { return '<button class="k sm' + (PK.cult === x ? ' sel' : '') + '" style="height:64px;font-size:18px" onclick="pkSetCult(' + i + ')">' + esc(x) + '</button>'; }).join('') + '</div>');
+}
+function pkSetCult(i) { var x = pkCults()[i]; if (PK.cult !== x) { PK.cult = x; PK.block = ''; PK.edits = {}; } pkChanged(); closePop(); pkDraw(); }
+function pkPickBlock() {
+  var r = pkRules(), bl = (r ? r.blocks : []).filter(function (b) { return !PK.cult || b.cult === PK.cult; });
+  popShow('<div class="ptop"><div class="ptitle">Block' + (PK.cult ? ' – ' + esc(PK.cult) : '') + '</div><button class="btn ghost" onclick="closePop()">Close</button></div><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(120px,1fr))">' +
+    bl.map(function (b) { return '<button class="k sm' + (PK.block.split(/\s*\+\s*/).indexOf(b.block) >= 0 ? ' sel' : '') + '" style="height:60px;font-size:19px" onclick="pkTogBlock(\'' + esc(b.block) + '\')">' + esc(b.block) + '</button>'; }).join('') +
+    '</div><p class="note">Tap more than one block if they are packed together.</p><div class="pbar"><button class="btn send" onclick="closePop();pkDraw()">Done</button></div>');
+}
+function pkTogBlock(b) {
+  var a = PK.block ? PK.block.split(/\s*\+\s*/) : [], i = a.indexOf(b);
+  if (i >= 0) a.splice(i, 1); else a.push(b);
+  PK.block = a.join(' + '); pkChanged(); pkPickBlock();
+}
+function pkTogMarket(i) {
+  var m = pkRules().markets[i], k = PK.markets.indexOf(m);
+  if (k >= 0) { PK.markets.splice(k, 1); Object.keys(PK.assign).forEach(function (c) { if (PK.assign[c] === m) delete PK.assign[c]; }); }
+  else PK.markets.push(m);
+  pkChanged(); pkDraw();
+}
+function pkSet(count, m) { if (m && PK.assign[count] === m) m = ''; if (m) PK.assign[count] = m; else delete PK.assign[count]; pkChanged(); pkDraw(); }
+function pkEdit(count) {
+  var l = pkLines().filter(function (x) { return x.count === count; })[0]; if (!l) return;
+  var f = [['box', 'Box'], ['pack', 'Packaging'], ['inside', 'Inside'], ['cpp', 'Boxes per pallet'], ['code', 'Export count code']];
+  popShow('<div class="ptop"><div class="ptitle">Count ' + esc(count) + ' → ' + esc(l.market) + '</div></div>' +
+    f.map(function (x) { return '<p style="margin:8px 0 2px;font-weight:bold">' + x[1] + '</p><input type="text" id="pkE_' + x[0] + '" value="' + esc(l[x[0]]) + '">'; }).join('') +
+    '<p class="note">Only changes this sheet. To change it for good, change Pack Specs in Master Data – Farm.</p>' +
+    '<div class="pbar"><button class="btn ghost" onclick="pkEditReset(\'' + count + '\')">Back to the spec</button><button class="btn ghost" onclick="closePop()">Cancel</button><button class="btn send" onclick="pkEditOk(\'' + count + '\')">OK</button></div>');
+}
+function pkEditOk(count) {
+  var e = { market: PK.assign[count] };
+  ['box', 'pack', 'inside', 'cpp', 'code'].forEach(function (k) { e[k] = el('pkE_' + k).value.trim(); });
+  PK.edits[count] = e; pkChanged(); closePop(); pkDraw();
+}
+function pkEditReset(count) { delete PK.edits[count]; pkChanged(); closePop(); pkDraw(); }
+function pkChanged() { if (PK.saved) PK.saved = false; pkSave(); }
+function pkNew() { if (!PK.saved && pkLines().length && !confirm('Start a new sheet? This one has not been saved.')) return; PK = pkBlank(); pkSave(); pkDraw(); }
+
+function pkFinish() {
+  var L = pkLines(); if (!PK.cult) return alert('Choose the cultivar.'); if (!L.length) return alert('Tick at least one count.');
+  var miss = L.filter(function (l) { return !l.box && !l.pack; });
+  if (miss.length && !confirm('Count ' + miss.map(function (l) { return l.count; }).join(', ') + ' has no box or packaging. Save anyway?')) return;
+  var cur = pkCurPI(), exp = PK.markets.some(function (m) { return /export|delecta/i.test(m); }) && L.some(function (l) { return /export|delecta/i.test(l.market); });
+  PK.pi = exp && cur ? pkPiTxt(cur) : '';
+  var d = { op: 'save', id: PK.id, date: PK.date, cult: PK.cult, block: PK.block, markets: PK.markets.filter(function (m) { return L.some(function (l) { return l.market === m; }); }),
+    pi: PK.pi, lines: L.map(function (l) { return { count: l.count, size: l.size, market: l.market, code: l.code, box: l.box, pack: l.pack, inside: l.inside, cpp: l.cpp }; }),
+    notes: PK.notes || '', by: APP.user.name, savedAt: new Date().toISOString() };
+  var loc = lsGet('dfqcPackLocal', []).filter(function (s) { return s.id !== d.id && s.date >= iso(new Date(Date.now() - 10 * 864e5)); });
+  loc.push({ id: d.id, date: d.date, cult: d.cult, block: d.block, markets: d.markets, pi: d.pi, status: 'Current', by: d.by, ackBy: '', notes: d.notes, lines: d.lines, savedAt: d.savedAt });
+  lsSet('dfqcPackLocal', loc);
+  var ack = lsGet('dfqcPackAck', {}); delete ack[d.id]; lsSet('dfqcPackAck', ack);
+  // a changed sheet is sent again under the same ID; the outbox needs a fresh record ID each time
+  var rec = JSON.parse(JSON.stringify(d)); rec.id = d.id; var qid = uid('PSV');
+  PK.saved = true; pkSave();
+  outPut({ id: qid, type: 'packsheet', data: rec, label: 'Pack sheet ' + dmy(d.date) + ' ' + d.cult, saved: new Date().toISOString(), status: 'waiting', error: '' }).then(badge).then(function () { syncNow(false); });
+  pkDraw(); pkPrintId(d.id);
+}
+function pkAck(id) {
+  if (!APP.user) return;
+  if (!confirm(APP.user.name + ': I have read and understood this pack sheet.')) return;
+  var ack = lsGet('dfqcPackAck', {}); ack[id] = APP.user.name; lsSet('dfqcPackAck', ack);
+  var qid = uid('PSA');
+  outPut({ id: qid, type: 'packsheet', data: { op: 'ack', id: qid, sheet: id, by: APP.user.name, savedAt: new Date().toISOString() }, label: 'Pack sheet signed by ' + APP.user.name, saved: new Date().toISOString(), status: 'waiting', error: '' })
+    .then(badge).then(function () { syncNow(false); });
+  pkDraw();
+}
+function pkOpenId(id) {
+  var s = pkAllSheets().filter(function (x) { return x.id === id; })[0]; if (!s) return;
+  var assign = {}, edits = {};
+  (s.lines || []).forEach(function (l) { assign[l.count] = l.market; edits[l.count] = { market: l.market, box: l.box, pack: l.pack, inside: l.inside, cpp: l.cpp, code: l.code }; });
+  var r = pkRules(), mk = (r ? r.markets : []).filter(function (m) { return (s.markets || []).indexOf(m) >= 0; });
+  PK = { id: s.id, date: s.date, cult: s.cult, block: s.block, markets: mk.length ? mk : (s.markets || []), assign: assign, edits: edits, notes: s.notes || '', pi: s.pi, saved: true };
+  pkSave(); PKTAB = 'sheet'; pkDraw(); window.scrollTo(0, 0);
+}
+
+/* ---- print ---- */
+function pkPrintId(id) {
+  var s = pkAllSheets().filter(function (x) { return x.id === id; })[0]; if (!s) return;
+  el('pkPrint').innerHTML = pkPrintHtml(s);
+  setTimeout(function () { window.print(); }, 150);
+}
+function pkPrintHtml(s) {
+  var r = pkRules() || { maturity: [], pallets: [] }, days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], p = s.date.split('-'), dd = new Date(+p[0], +p[1] - 1, +p[2]);
+  var mat = r.maturity.filter(function (m) { return m.cult.toLowerCase() === String(s.cult).toLowerCase(); })[0];
+  var mm = {}; (s.lines || []).forEach(function (l) { var x = String(l.box).match(/(\d{2,3})\s*mm/i); if (x) mm[x[1]] = 1; });
+  var exp = (s.lines || []).some(function (l) { return /export|delecta/i.test(l.market); }), loc = (s.lines || []).some(function (l) { return !/export|delecta/i.test(l.market); });
+  var pal = r.pallets.filter(function (q) { var x = String(q.box).match(/(\d{2,3})/); var isExp = /export/i.test(q.use); return (isExp ? exp : loc) && (!x || mm[x[1]]); });
+  var h = '<div class="pg"><h1>Packing Instruction</h1><div class="ph"><span>Date: <b>' + days[dd.getDay()] + ' ' + esc(dmy(s.date)) + '</b></span><span>Cultivar: <b>' + esc(s.cult) + '</b></span>' +
+    '<span>Block: <b>' + esc(s.block || '–') + '</b></span>' + (s.pi ? '<span>Export: <b>Delecta ' + esc(s.pi) + '</b></span>' : '') + '<span>Made by: <b>' + esc(s.by) + '</b></span></div>' +
+    '<table><tr><th>Count</th><th>Size (mm)</th><th>Market</th><th>Count code</th><th>Box</th><th>Packaging</th><th>Inside</th><th>Boxes / pallet</th></tr>' +
+    (s.lines || []).map(function (l) {
+      return '<tr><td class="c">' + esc(l.count) + '</td><td>' + esc(l.size) + '</td><td class="c">' + esc(/export|delecta/i.test(l.market) ? 'EXPORT' : l.market) + '</td><td>' + esc(l.code || '–') + '</td><td>' + esc(l.box) + '</td><td>' + esc(l.pack) + '</td><td>' + esc(l.inside || '–') + '</td><td>' + esc(l.cpp) + '</td></tr>';
+    }).join('') + '</table><div class="pf">';
+  if (mat) h += '<table style="width:auto"><tr><th colspan="5">' + esc(s.cult) + ' – maturity (' + esc(mat.head) + ' head)</th></tr><tr><td>Brix ≥ ' + esc(mat.brix) + '</td><td>Min ' + esc(mat.pmin) + ' kg</td><td>Max ' + esc(mat.pmax) + ' kg</td><td>Optimum ' + esc(mat.popt) + ' kg</td></tr></table>';
+  if (pal.length) h += '<table style="width:auto"><tr><th>Pallet</th><th>Barcode</th><th>Box</th><th>Boxes</th><th>Layers</th><th>Safety sheets</th><th>Strapping</th></tr>' +
+    pal.map(function (q) { return '<tr><td>' + esc(q.pallet) + '</td><td>' + esc(q.barcode) + '</td><td>' + esc(q.box) + '</td><td>' + esc(q.cpp) + '</td><td>' + esc(q.layers) + '</td><td>' + esc(q.safety) + '</td><td>' + esc(q.strap) + '</td></tr>'; }).join('') + '</table>';
+  if (s.notes) h += '<table style="width:auto;max-width:40%"><tr><th>Notes</th></tr><tr><td style="text-align:left">' + esc(s.notes).replace(/\n/g, '<br>') + '</td></tr></table>';
+  h += '</div><div class="st">Sheet ' + esc(s.id) + ' · read &amp; understood: ' + esc(s.ackBy || '____________________') + ' · this sheet replaces any earlier sheet for this date and cultivar · printed ' + esc(new Date().toLocaleString('en-GB').slice(0, 17)) + '</div></div>';
+  return h;
+}
+
+/* ---- Delecta PIs and fixed specs ---- */
+function pkPisHtml() {
+  var pis = pkPis(), g = APP.lists && APP.lists.pack && APP.lists.pack.guide;
+  if (!pis.length) return '<div class="banner amber">No Delecta packing instructions found this season.</div>';
+  var cur = pkCurPI();
+  var h = cur ? '<div class="banner green">Current: Delecta ' + esc(pkPiTxt(cur)) + ' · received ' + esc(cur.received) + ' <a style="color:#fff" href="' + esc(cur.url) + '" target="_blank">open PDF</a></div>' : '';
+  h += '<p class="note">Newest first. Only the newest version of the newest week is current. Opening a PDF needs signal.</p><div class="pis">' + pis.map(function (p) {
+    return '<div>' + (p.current ? '<span class="pill g">current</span> ' : (pis[0] && p.week < pis[0].week ? '<span class="pill y">old week</span> ' : '<span class="pill r">replaced</span> ')) + '<b style="' + (p.current ? '' : 'text-decoration:line-through;color:#888') + '">Week ' + esc(p.week) + ' · version ' + esc(p.ver) + '</b> · ' + esc(p.cult) +
+      ' · received ' + esc(p.received) + ' · <a href="' + esc(p.url) + '" target="_blank">PDF</a></div>';
+  }).join('') + '</div>';
+  if (g) h += '<h2>Delecta packing guide</h2><div class="pis"><div><a href="' + esc(g.url) + '" target="_blank">' + esc(g.name) + '</a></div></div>';
+  return h;
+}
+function pkSpecsHtml() {
+  var r = pkRules();
+  return '<p class="note">These come from Master Data – Farm (Pack Specs). A line with a cultivar is used instead of the general line for that cultivar.</p>' + r.markets.map(function (m) {
+    var rows = r.specs.filter(function (s) { return s.market === m; });
+    return '<h2>' + esc(m) + '</h2><table class="pkl"><tr><th style="width:60px">Count</th><th>Cultivar</th><th>Code</th><th>Box</th><th>Packaging</th><th>Inside</th><th>Per pallet</th></tr>' +
+      rows.map(function (s) { return '<tr class="pkm-' + pkMarketIx(m) + '"><td><b>' + esc(s.count) + '</b></td><td>' + esc(s.cult || 'all') + '</td><td>' + esc(s.code) + '</td><td>' + esc(s.box) + '</td><td>' + esc(s.pack) + '</td><td>' + esc(s.inside) + '</td><td>' + esc(s.cpp) + '</td></tr>'; }).join('') + '</table>';
+  }).join('');
+}
+
+/* home banner: a newer Delecta version than the one on today's sheet */
+function pkHomeNote() {
+  var cur = pkCurPI(); if (!cur) return '';
+  var today = pkAllSheets().filter(function (s) { return s.date === iso() && (s.status === 'Current' || !s.status) && s.pi; });
+  var old = today.filter(function (s) { return s.pi !== pkPiTxt(cur); });
+  if (old.length) return '<div class="banner amber">Delecta sent <b>' + esc(pkPiTxt(cur)) + '</b> (' + esc(cur.received) + '). Today\'s pack sheet ' + esc(old[0].cult) + ' uses ' + esc(old[0].pi) + ' – <a href="#" onclick="openPack(\'sheet\');pkOpenId(\'' + esc(old[0].id) + '\');return false">check and save it again</a>.</div>';
+  var unsigned = pkAllSheets().filter(function (s) { return s.date === iso() && (s.status === 'Current' || !s.status) && !s.ackBy; });
+  if (unsigned.length) return '<div class="banner amber">Today\'s pack sheet ' + esc(unsigned[0].cult) + ' is not signed "read &amp; understood" yet – <a href="#" onclick="openPack(\'sheet\');return false">open it</a>.</div>';
+  return '';
+}
