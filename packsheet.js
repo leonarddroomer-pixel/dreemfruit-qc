@@ -15,6 +15,7 @@ var PKTAB = 'sheet';    // sheet | pis | specs
     '.pkgrid td{height:46px;font-size:17px}.pkgrid td.on{background:#1f5f2e;color:#fff;font-weight:bold}' +
     '.pkgrid th{font-size:14px}.pkl td{font-size:15px;height:40px;text-align:center}.pkl td.l{text-align:left;padding:2px 6px}' +
     '.pkm-0{background:#e6f0ff}.pkm-1{background:#ffe9e9}.pkm-2{background:#e9f7e9}.pkm-3{background:#f3f3f3}.pkm-4{background:#fff4d6}.pkm-5{background:#efe6ff}' +
+    '.k.sel .sub{color:#e5f2e7}' +
     '.pktabs{display:flex;gap:8px;margin-bottom:10px}.pktabs .k{flex:1;height:50px;font-size:17px}' +
     '.pis div{padding:9px 0;border-top:1px solid #eee;font-size:15px}.pis a{color:#1f5f2e;font-weight:bold}' +
     '@media print{@page{size:A4 landscape;margin:9mm}body{background:#fff}.bar,.view,#ov{display:none!important}#pkPrint{display:block}' +
@@ -46,36 +47,60 @@ function pkMarketIx(m) { var r = pkRules(); var i = r ? r.markets.indexOf(m) : -
 
 function pkBlank() {
   var r = pkRules();
-  return { id: uid('PS'), date: iso(), cult: '', block: '', markets: r ? r.markets.slice(0, 1) : [], assign: {}, edits: {}, notes: '', pi: '', saved: false };
+  return { id: uid('PS'), date: iso(), cult: '', block: '', markets: r ? r.markets.slice(0, 1) : [], assign: {}, sel: {}, notes: '', pi: '', saved: false };
+}
+/* drafts from version 9 kept one market per count (a string) – turn them into lists */
+function pkFix(X) {
+  if (!X) return X;
+  X.sel = X.sel || {};
+  Object.keys(X.assign || {}).forEach(function (c) { if (typeof X.assign[c] === 'string') X.assign[c] = X.assign[c] ? [X.assign[c]] : []; if (!X.assign[c].length) delete X.assign[c]; });
+  if (X.edits) { Object.keys(X.edits).forEach(function (c) { var e = X.edits[c]; if (e && e.market) X.sel[c + '|' + e.market] = { edit: e }; }); delete X.edits; }
+  return X;
 }
 function pkSave() { lsSet('dfqcPack', PK); }
 function openPack(tab) {
   if (!needUser()) return;
-  if (!PK) PK = lsGet('dfqcPack', null) || pkBlank();
+  if (!PK) PK = pkFix(lsGet('dfqcPack', null)) || pkBlank();
   if (PK.saved && PK.date < iso()) PK = pkBlank();
   if (tab) PKTAB = tab;
   go('pk'); pkDraw();
 }
 
-/* ---- spec lookup: cultivar row first, then the general row ---- */
-function pkSpec(market, count, cult) {
-  var r = pkRules(); if (!r) return null;
-  var c = String(cult || '').toLowerCase(), own = null, all = null;
+/* ---- spec lookup: every Pack Specs row for this market and count is a choice (cultivar rows first) ---- */
+function pkOpts(market, count, cult) {
+  var r = pkRules(); if (!r) return [];
+  var c = String(cult || '').toLowerCase(), own = [], all = [];
   r.specs.forEach(function (s) {
     if (s.market !== market || String(s.count) !== String(count)) return;
-    if (s.cult && s.cult.toLowerCase() === c) own = own || s;
-    else if (!s.cult) all = all || s;
+    if (s.cult && s.cult.toLowerCase() === c) own.push(s); else if (!s.cult) all.push(s);
   });
-  return own || all;
+  // a general row with the same box and packaging as a cultivar row is the same choice
+  all = all.filter(function (a) { return !own.some(function (o) { return o.box === a.box && o.pack === a.pack; }); });
+  return own.concat(all);
+}
+/* inner packaging choices: the Inside column may list several, split by ";" – the first is the usual one */
+function pkSplit(x) { return String(x || '').split(/\s*;\s*/).filter(String); }
+function pkInsides(market, count, cult) {
+  var r = pkRules(), out = [];
+  pkOpts(market, count, cult).forEach(function (o) { pkSplit(o.inside).forEach(function (x) { if (out.indexOf(x) < 0) out.push(x); }); });
+  (r ? r.specs : []).forEach(function (o) { if (o.market === market) pkSplit(o.inside).forEach(function (x) { if (out.indexOf(x) < 0) out.push(x); }); });
+  return out;
 }
 function pkSizes() { var r = pkRules(); return r && r.sizes.length ? r.sizes : [30, 28, 25, 23, 20, 18, 15].map(function (c) { return { count: String(c), min: '', max: '' }; }); }
+function pkLine(X, z, m) {
+  var k = z.count + '|' + m, opts = pkOpts(m, z.count, X.cult), sel = (X.sel && X.sel[k]) || {}, o = opts[sel.opt || 0] || opts[0] || {}, e = sel.edit || {};
+  var ins = sel.inside != null ? sel.inside : (pkSplit(o.inside)[0] || '');
+  var g = function (f, v) { return e[f] != null ? e[f] : v; };
+  return { key: k, count: z.count, size: z.min && z.max ? z.min + '-' + z.max : '', market: m, code: g('code', o.code || ''), box: g('box', o.box || ''), pack: g('pack', o.pack || ''),
+    inside: g('inside', ins), cpp: g('cpp', o.cpp || ''), nospec: !opts.length, nopts: opts.length, nins: pkInsides(m, z.count, X.cult).length };
+}
 function pkLines(X) {
-  X = X || PK;
-  return pkSizes().filter(function (z) { return X.assign[z.count]; }).map(function (z) {
-    var m = X.assign[z.count], s = pkSpec(m, z.count, X.cult) || {}, e = (X.edits[z.count] && X.edits[z.count].market === m) ? X.edits[z.count] : {};
-    var g = function (k) { return e[k] != null ? e[k] : (s[k] || ''); };
-    return { count: z.count, size: z.min && z.max ? z.min + '-' + z.max : '', market: m, code: g('code'), box: g('box'), pack: g('pack'), inside: g('inside'), cpp: g('cpp'), nospec: !s.market };
+  X = X || PK; var out = [], r = pkRules(), order = r ? r.markets : [];
+  pkSizes().forEach(function (z) {
+    var ms = (X.assign[z.count] || []).slice().sort(function (a, b) { return order.indexOf(a) - order.indexOf(b); });
+    ms.forEach(function (m) { out.push(pkLine(X, z, m)); });
   });
+  return out;
 }
 
 /* ---- screen ---- */
@@ -96,8 +121,8 @@ function pkSheetHtml() {
   h += notToday(PK.date).replace('not today', PK.date > iso() ? 'tomorrow' : 'not today');
   h += '<div class="head2">' +
     '<div class="hf"><b>Date</b><div class="v" onclick="pkAskDate()">' + esc(dmy(PK.date)) + '</div></div>' +
-    '<div class="hf"><b>Cultivar</b><div class="v' + (PK.cult ? '' : ' empty') + '" onclick="pkPickCult()">' + esc(PK.cult || 'Tap to choose') + '</div></div>' +
     '<div class="hf"><b>Block</b><div class="v' + (PK.block ? '' : ' empty') + '" onclick="pkPickBlock()">' + esc(PK.block || 'Tap to choose') + '</div></div>' +
+    '<div class="hf"><b>Cultivar</b><div class="v' + (PK.cult ? ' ro' : ' empty') + '" onclick="pkPickBlock()">' + esc(PK.cult || 'comes with the block') + '</div></div>' +
     '<div class="hf"><b>Made by</b><div class="v ro">' + esc(APP.user ? APP.user.name : '') + '</div></div></div>';
   h += '<h2>1. Markets today</h2><div class="chips">' + r.markets.map(function (m, i) {
     return '<button class="k' + (PK.markets.indexOf(m) >= 0 ? ' sel' : '') + '" onclick="pkTogMarket(' + i + ')">' + esc(m) + '</button>';
@@ -107,20 +132,22 @@ function pkSheetHtml() {
     (PK.pi && PK.pi !== pkPiTxt(cur) ? '. This sheet was made with ' + esc(PK.pi) + ' – check it and save again.' : '') + ' · <a href="' + esc(cur.url) + '" target="_blank">open PDF</a></div>'
     : '<div class="banner amber">No Delecta packing instruction found for this season.</div>';
   if (!PK.markets.length) return h + '<div class="banner amber">Tap at least one market.</div>';
-  h += '<h2>2. Which market gets each count?</h2><table class="pkgrid"><tr><th style="width:80px">Count</th><th style="width:90px">Size mm</th>' +
+  h += '<h2>2. Which markets get each count? <span class="sub">Tick more than one market if a count is split.</span></h2><table class="pkgrid"><tr><th style="width:80px">Count</th><th style="width:90px">Size mm</th>' +
     PK.markets.map(function (m) { return '<th>' + esc(m) + '</th>'; }).join('') + '<th style="width:110px">Not packed</th></tr>' +
     pkSizes().map(function (z) {
-      var a = PK.assign[z.count] || '';
+      var a = PK.assign[z.count] || [];
       return '<tr><td class="nr">' + esc(z.count) + '</td><td class="nr" style="font-size:15px">' + esc(z.min ? z.min + '-' + z.max : '') + '</td>' +
-        PK.markets.map(function (m) { return '<td class="' + (a === m ? 'on' : '') + '" onclick="pkSet(\'' + z.count + '\',' + JSON.stringify(m).replace(/"/g, '&quot;') + ')">' + (a === m ? '✓' : '') + '</td>'; }).join('') +
-        '<td class="' + (!a ? 'ok' : '') + '" onclick="pkSet(\'' + z.count + '\',\'\')">' + (!a ? '–' : '') + '</td></tr>';
+        PK.markets.map(function (m, i) { var on = a.indexOf(m) >= 0; return '<td class="' + (on ? 'on' : '') + '" onclick="pkSet(\'' + z.count + '\',' + i + ')">' + (on ? '✓' : '') + '</td>'; }).join('') +
+        '<td class="' + (!a.length ? 'ok' : '') + '" onclick="pkSet(\'' + z.count + '\',-1)">' + (!a.length ? '–' : '') + '</td></tr>';
     }).join('') + '</table>';
   var L = pkLines();
-  h += '<h2>3. Packaging (tap a line to change it)</h2>';
+  h += '<h2>3. Box and packaging <span class="sub">Tap a box, packaging, inside or per-pallet cell to see the choices (e.g. count 18: single layer 82mm or 35A double layer 127mm).</span></h2>';
   h += L.length ? '<table class="pkl"><tr><th style="width:60px">Count</th><th>Market</th><th style="width:70px">Code</th><th>Box</th><th>Packaging</th><th>Inside</th><th style="width:80px">Per pallet</th></tr>' +
     L.map(function (l) {
-      return '<tr class="pkm-' + pkMarketIx(l.market) + '" onclick="pkEdit(\'' + l.count + '\')"><td><b>' + esc(l.count) + '</b></td><td>' + esc(l.market) + '</td><td>' + esc(l.code) + '</td><td>' +
-        (l.nospec && !l.box ? '<span style="color:#b00">no spec – tap</span>' : esc(l.box)) + '</td><td>' + esc(l.pack) + '</td><td>' + esc(l.inside) + '</td><td>' + esc(l.cpp) + '</td></tr>';
+      var ch = function (n) { return n > 1 ? ' <span class="pill y">▾ ' + n + '</span>' : ''; };
+      var k = esc(l.key), c = function (f, txt) { return '<td onclick="pkCell(\'' + k + '\',\'' + f + '\')">' + txt + ' <span style="color:#1f5f2e;font-size:13px">▾</span></td>'; };
+      return '<tr class="pkm-' + pkMarketIx(l.market) + '"><td onclick="pkEdit(\'' + k + '\')"><b>' + esc(l.count) + '</b></td><td onclick="pkEdit(\'' + k + '\')">' + esc(l.market) + '</td>' +
+        c('code', esc(l.code || '–')) + c('box', l.nospec && !l.box ? '<span style="color:#b00">choose</span>' : esc(l.box)) + c('pack', esc(l.pack || '–')) + c('inside', esc(l.inside || '–')) + c('cpp', esc(l.cpp || '–')) + '</tr>';
     }).join('') + '</table>' : '<div class="banner amber">Tick at least one count.</div>';
   h += '<h2>4. Notes for the line</h2><textarea id="pkNotes" oninput="PK.notes=this.value;pkSave()" placeholder="e.g. airfreight: shrivel sheets; colour up to PL3 photo 4">' + esc(PK.notes) + '</textarea>';
   h += '<div class="foot"><div class="msg" id="pkMsg"></div><button class="btn ghost" onclick="pkNew()">New sheet</button>' +
@@ -163,44 +190,111 @@ function pkAskDate() {
 }
 function pkSetDate(v) { if (!v || v > pkTomorrow()) v = iso(); PK.date = v; pkChanged(); closePop(); pkDraw(); }
 function pkCults() { var r = pkRules(), n = {}; (r ? r.blocks : []).forEach(function (b) { n[b.cult] = 1; }); return Object.keys(n).sort(); }
-function pkPickCult() {
-  var c = pkCults();
-  popShow('<div class="ptop"><div class="ptitle">Cultivar</div><button class="btn ghost" onclick="closePop()">Close</button></div><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))">' +
-    c.map(function (x, i) { return '<button class="k sm' + (PK.cult === x ? ' sel' : '') + '" style="height:64px;font-size:18px" onclick="pkSetCult(' + i + ')">' + esc(x) + '</button>'; }).join('') + '</div>');
-}
-function pkSetCult(i) { var x = pkCults()[i]; if (PK.cult !== x) { PK.cult = x; PK.block = ''; PK.edits = {}; } pkChanged(); closePop(); pkDraw(); }
 function pkPickBlock() {
-  var r = pkRules(), bl = (r ? r.blocks : []).filter(function (b) { return !PK.cult || b.cult === PK.cult; });
-  popShow('<div class="ptop"><div class="ptitle">Block' + (PK.cult ? ' – ' + esc(PK.cult) : '') + '</div><button class="btn ghost" onclick="closePop()">Close</button></div><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(120px,1fr))">' +
-    bl.map(function (b) { return '<button class="k sm' + (PK.block.split(/\s*\+\s*/).indexOf(b.block) >= 0 ? ' sel' : '') + '" style="height:60px;font-size:19px" onclick="pkTogBlock(\'' + esc(b.block) + '\')">' + esc(b.block) + '</button>'; }).join('') +
-    '</div><p class="note">Tap more than one block if they are packed together.</p><div class="pbar"><button class="btn send" onclick="closePop();pkDraw()">Done</button></div>');
+  var r = pkRules(), bl = r ? r.blocks : [], cur = PK.block ? PK.block.split(/\s*\+\s*/) : [];
+  var h = '<div class="ptop"><div class="ptitle">Block</div><button class="btn ghost" onclick="closePop();pkDraw()">Done</button></div>' +
+    '<p class="note">The cultivar comes with the block. Tap more than one block of the same cultivar if they are packed together.</p>';
+  h += pkCults().map(function (c) {
+    var mine = bl.filter(function (b) { return b.cult === c; });
+    return '<p style="margin:10px 0 4px;font-weight:bold' + (PK.cult && PK.cult !== c ? ';color:#888' : '') + '">' + esc(c) + '</p><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(110px,1fr))">' +
+      mine.map(function (b) { return '<button class="k sm' + (cur.indexOf(b.block) >= 0 ? ' sel' : '') + '" style="height:56px;font-size:19px" onclick="pkTogBlock(' + bl.indexOf(b) + ')">' + esc(b.block) + '</button>'; }).join('') + '</div>';
+  }).join('');
+  popShow(h);
 }
-function pkTogBlock(b) {
-  var a = PK.block ? PK.block.split(/\s*\+\s*/) : [], i = a.indexOf(b);
-  if (i >= 0) a.splice(i, 1); else a.push(b);
-  PK.block = a.join(' + '); pkChanged(); pkPickBlock();
+function pkTogBlock(i) {
+  var b = pkRules().blocks[i], a = PK.block ? PK.block.split(/\s*\+\s*/) : [];
+  if (b.cult !== PK.cult) { a = [b.block]; if (PK.cult) PK.sel = {}; PK.cult = b.cult; } // another cultivar: start again with this block
+  else { var k = a.indexOf(b.block); if (k >= 0) a.splice(k, 1); else a.push(b.block); }
+  PK.block = a.join(' + '); if (!a.length) PK.cult = '';
+  pkChanged(); pkPickBlock();
 }
 function pkTogMarket(i) {
   var m = pkRules().markets[i], k = PK.markets.indexOf(m);
-  if (k >= 0) { PK.markets.splice(k, 1); Object.keys(PK.assign).forEach(function (c) { if (PK.assign[c] === m) delete PK.assign[c]; }); }
+  if (k >= 0) { PK.markets.splice(k, 1); Object.keys(PK.assign).forEach(function (c) { PK.assign[c] = PK.assign[c].filter(function (x) { return x !== m; }); if (!PK.assign[c].length) delete PK.assign[c]; }); }
   else PK.markets.push(m);
   pkChanged(); pkDraw();
 }
-function pkSet(count, m) { if (m && PK.assign[count] === m) m = ''; if (m) PK.assign[count] = m; else delete PK.assign[count]; pkChanged(); pkDraw(); }
-function pkEdit(count) {
-  var l = pkLines().filter(function (x) { return x.count === count; })[0]; if (!l) return;
+function pkSet(count, i) {
+  if (i < 0) { delete PK.assign[count]; }
+  else {
+    var m = PK.markets[i], a = PK.assign[count] || [], k = a.indexOf(m);
+    if (k >= 0) a.splice(k, 1); else a.push(m);
+    if (a.length) PK.assign[count] = a; else delete PK.assign[count];
+  }
+  pkChanged(); pkDraw();
+}
+/* one line = count + market: choose the box option and the inside packaging; "by hand" types anything */
+function pkEdit(key) {
+  var l = pkLines().filter(function (x) { return x.key === key; })[0]; if (!l) return;
+  var opts = pkOpts(l.market, l.count, PK.cult), sel = PK.sel[key] || {}, ins = pkInsides(l.market, l.count, PK.cult);
+  var h = '<div class="ptop"><div class="ptitle">Count ' + esc(l.count) + ' → ' + esc(l.market) + '</div><button class="btn ghost" onclick="closePop();pkDraw()">Done</button></div>';
+  h += '<p style="margin:6px 0;font-weight:bold">Box</p>' + (opts.length ? '<div class="grid" style="grid-template-columns:1fr">' + opts.map(function (o, i) {
+    var on = !sel.edit && (sel.opt || 0) === i;
+    return '<button class="k sm' + (on ? ' sel' : '') + '" style="height:auto;min-height:56px;text-align:left;padding:8px 12px;font-size:17px" onclick="pkPickOpt(\'' + esc(key) + '\',' + i + ')">' +
+      '<b>' + esc(o.box) + '</b> · ' + esc(o.pack) + (o.cpp ? ' · ' + esc(o.cpp) + ' per pallet' : '') + (o.code ? ' · code ' + esc(o.code) : '') + (o.cult ? ' · ' + esc(o.cult) + ' only' : '') + (o.note ? '<span class="sub">' + esc(o.note) + '</span>' : '') + '</button>';
+  }).join('') + '</div>' : '<p class="note">No box in Pack Specs for this market and count – use "Type it by hand".</p>');
+  h += '<p style="margin:12px 0 6px;font-weight:bold">Inside packaging</p><div class="chips">' + ins.concat(['None']).map(function (x) {
+    var v = x === 'None' ? '' : x, on = !sel.edit && l.inside === v;
+    return '<button class="k' + (on ? ' sel' : '') + '" onclick="pkPickIns(\'' + esc(key) + '\',' + JSON.stringify(v).replace(/"/g, '&quot;') + ')">' + esc(x) + '</button>';
+  }).join('') + '</div>';
+  h += '<div class="pbar"><button class="btn ghost" onclick="pkEditHand(\'' + esc(key) + '\')">Type it by hand</button>' + (sel.edit || sel.opt || sel.inside != null ? '<button class="btn ghost" onclick="pkEditReset(\'' + esc(key) + '\')">Back to the usual</button>' : '') + '</div>' +
+    (sel.edit ? '<p class="note">Typed by hand for this sheet: ' + esc([l.box, l.pack, l.inside, l.cpp].filter(String).join(', ')) + '</p>' : '') +
+    '<p class="note">Choices come from Pack Specs in Master Data – Farm: each row for this market and count is a box choice; the Inside column can list several, split by ";".</p>';
+  popShow(h);
+}
+/* tap one cell → the choices for that column; the box carries its usual packaging, count code and boxes per pallet with it */
+var PKF = { box: 'Box', pack: 'Packaging', inside: 'Inside packaging', cpp: 'Boxes per pallet', code: 'Export count code' };
+function pkCellOpts(l, f) {
+  var r = pkRules(), opts = pkOpts(l.market, l.count, PK.cult), mk = (r ? r.specs : []).filter(function (o) { return o.market === l.market; });
+  var out = [], add = function (v, note) { v = String(v || ''); if (v && !out.some(function (x) { return x.v === v; })) out.push({ v: v, note: note || '' }); };
+  if (f === 'inside') { pkInsides(l.market, l.count, PK.cult).forEach(function (x) { add(x); }); out.push({ v: '', note: 'None' }); return out; }
+  if (f === 'box') { opts.forEach(function (o) { add(o.box, [o.pack, o.cpp ? o.cpp + ' per pallet' : '', o.code ? 'code ' + o.code : ''].filter(String).join(' · ')); }); mk.forEach(function (o) { add(o.box, 'used for other counts'); }); return out; }
+  if (f === 'pack') { opts.filter(function (o) { return o.box === l.box; }).forEach(function (o) { add(o.pack, 'usual with ' + o.box); }); opts.forEach(function (o) { add(o.pack, 'with ' + o.box); }); return out; }
+  if (f === 'cpp') { opts.filter(function (o) { return o.box === l.box; }).forEach(function (o) { add(o.cpp, 'usual for ' + o.box); }); mk.forEach(function (o) { add(o.cpp, o.box); }); (r ? r.pallets : []).forEach(function (q) { add(q.cpp, q.box + ' pallet'); }); return out; }
+  if (f === 'code') { opts.forEach(function (o) { add(o.code, o.box); }); (r ? r.sizes : []).forEach(function () {}); out.push({ v: '', note: 'No code' }); return out; }
+  return out;
+}
+function pkCell(key, f) {
+  var l = pkLines().filter(function (x) { return x.key === key; })[0]; if (!l) return;
+  var list = pkCellOpts(l, f);
+  PKC = { key: key, f: f, list: list };
+  popShow('<div class="ptop"><div class="ptitle">Count ' + esc(l.count) + ' → ' + esc(l.market) + ' · ' + PKF[f] + '</div><button class="btn ghost" onclick="closePop()">Close</button></div>' +
+    '<div class="grid" style="grid-template-columns:1fr">' + list.map(function (o, i) {
+      var on = String(l[f] || '') === o.v;
+      return '<button class="k sm' + (on ? ' sel' : '') + '" style="height:auto;min-height:56px;text-align:left;padding:8px 12px;font-size:18px" onclick="pkCellSet(' + i + ')"><b>' + esc(o.v || o.note) + '</b>' + (o.v && o.note ? '<span class="sub">' + esc(o.note) + '</span>' : '') + '</button>';
+    }).join('') + '</div>' +
+    '<p style="margin:12px 0 4px;font-weight:bold">Or type it</p><div class="row"><input type="text" id="pkCellTxt" style="flex:1" value="' + esc(l[f]) + '"><button class="btn send" onclick="pkCellType()">OK</button></div>' +
+    '<p class="note">Only changes this sheet. Choices come from Pack Specs in Master Data – Farm.</p>');
+}
+var PKC = null;
+function pkCellSet(i) { pkCellApply(PKC.list[i].v); }
+function pkCellType() { pkCellApply(el('pkCellTxt').value.trim()); }
+function pkCellApply(v) {
+  var key = PKC.key, f = PKC.f, l = pkLines().filter(function (x) { return x.key === key; })[0]; if (!l) return closePop();
+  var s = PK.sel[key] || {};
+  if (f === 'box') { // a box with its own Pack Specs row brings its packaging, code and boxes per pallet; the inside stays
+    var opts = pkOpts(l.market, l.count, PK.cult), i = -1;
+    opts.forEach(function (o, k) { if (i < 0 && o.box === v) i = k; });
+    if (i >= 0) { PK.sel[key] = { opt: i, inside: l.inside }; pkChanged(); closePop(); pkDraw(); return; }
+  }
+  var e = { box: l.box, pack: l.pack, inside: l.inside, cpp: l.cpp, code: l.code }; e[f] = v;
+  s.edit = e; PK.sel[key] = s; pkChanged(); closePop(); pkDraw();
+}
+function pkPickOpt(key, i) { var s = PK.sel[key] || {}; s.opt = i; delete s.edit; delete s.inside; PK.sel[key] = s; pkChanged(); pkEdit(key); }
+function pkPickIns(key, v) { var s = PK.sel[key] || {}; s.inside = v; delete s.edit; PK.sel[key] = s; pkChanged(); pkEdit(key); }
+function pkEditHand(key) {
+  var l = pkLines().filter(function (x) { return x.key === key; })[0]; if (!l) return;
   var f = [['box', 'Box'], ['pack', 'Packaging'], ['inside', 'Inside'], ['cpp', 'Boxes per pallet'], ['code', 'Export count code']];
-  popShow('<div class="ptop"><div class="ptitle">Count ' + esc(count) + ' → ' + esc(l.market) + '</div></div>' +
+  popShow('<div class="ptop"><div class="ptitle">Count ' + esc(l.count) + ' → ' + esc(l.market) + ' – by hand</div></div>' +
     f.map(function (x) { return '<p style="margin:8px 0 2px;font-weight:bold">' + x[1] + '</p><input type="text" id="pkE_' + x[0] + '" value="' + esc(l[x[0]]) + '">'; }).join('') +
-    '<p class="note">Only changes this sheet. To change it for good, change Pack Specs in Master Data – Farm.</p>' +
-    '<div class="pbar"><button class="btn ghost" onclick="pkEditReset(\'' + count + '\')">Back to the spec</button><button class="btn ghost" onclick="closePop()">Cancel</button><button class="btn send" onclick="pkEditOk(\'' + count + '\')">OK</button></div>');
+    '<p class="note">Only changes this sheet. To add a choice for good, add a row to Pack Specs in Master Data – Farm.</p>' +
+    '<div class="pbar"><button class="btn ghost" onclick="pkEdit(\'' + esc(key) + '\')">Back</button><button class="btn send" onclick="pkEditOk(\'' + esc(key) + '\')">OK</button></div>');
 }
-function pkEditOk(count) {
-  var e = { market: PK.assign[count] };
-  ['box', 'pack', 'inside', 'cpp', 'code'].forEach(function (k) { e[k] = el('pkE_' + k).value.trim(); });
-  PK.edits[count] = e; pkChanged(); closePop(); pkDraw();
+function pkEditOk(key) {
+  var e = {}; ['box', 'pack', 'inside', 'cpp', 'code'].forEach(function (k) { e[k] = el('pkE_' + k).value.trim(); });
+  var s = PK.sel[key] || {}; s.edit = e; PK.sel[key] = s; pkChanged(); closePop(); pkDraw();
 }
-function pkEditReset(count) { delete PK.edits[count]; pkChanged(); closePop(); pkDraw(); }
+function pkEditReset(key) { delete PK.sel[key]; pkChanged(); closePop(); pkDraw(); }
 function pkChanged() { if (PK.saved) PK.saved = false; pkSave(); }
 function pkNew() { if (!PK.saved && pkLines().length && !confirm('Start a new sheet? This one has not been saved.')) return; PK = pkBlank(); pkSave(); pkDraw(); }
 
@@ -234,10 +328,10 @@ function pkAck(id) {
 }
 function pkOpenId(id) {
   var s = pkAllSheets().filter(function (x) { return x.id === id; })[0]; if (!s) return;
-  var assign = {}, edits = {};
-  (s.lines || []).forEach(function (l) { assign[l.count] = l.market; edits[l.count] = { market: l.market, box: l.box, pack: l.pack, inside: l.inside, cpp: l.cpp, code: l.code }; });
+  var assign = {}, sel = {};
+  (s.lines || []).forEach(function (l) { (assign[l.count] = assign[l.count] || []).push(l.market); sel[l.count + '|' + l.market] = { edit: { box: l.box, pack: l.pack, inside: l.inside, cpp: l.cpp, code: l.code } }; });
   var r = pkRules(), mk = (r ? r.markets : []).filter(function (m) { return (s.markets || []).indexOf(m) >= 0; });
-  PK = { id: s.id, date: s.date, cult: s.cult, block: s.block, markets: mk.length ? mk : (s.markets || []), assign: assign, edits: edits, notes: s.notes || '', pi: s.pi, saved: true };
+  PK = { id: s.id, date: s.date, cult: s.cult, block: s.block, markets: mk.length ? mk : (s.markets || []), assign: assign, sel: sel, notes: s.notes || '', pi: s.pi, saved: true };
   pkSave(); PKTAB = 'sheet'; pkDraw(); window.scrollTo(0, 0);
 }
 
