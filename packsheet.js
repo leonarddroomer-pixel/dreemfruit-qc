@@ -7,6 +7,7 @@
    ===================================================================== */
 var PK = null;          // draft being made on this device
 var PKTAB = 'sheet';    // sheet | pis | specs
+var toastPk = '';
 
 (function () {
   var s = document.createElement('style');
@@ -47,7 +48,7 @@ function pkMarketIx(m) { var r = pkRules(); var i = r ? r.markets.indexOf(m) : -
 
 function pkBlank() {
   var r = pkRules();
-  return { id: uid('PS'), date: iso(), cult: '', block: '', markets: r ? r.markets.slice(0, 1) : [], assign: {}, sel: {}, notes: '', pi: '', saved: false };
+  return { id: uid('PS'), date: iso(), cult: '', block: '', markets: r ? r.markets.slice(0, 1) : [], assign: {}, sel: {}, notes: '', pi: '', saved: false, ver: 1, prev: null, fresh: true };
 }
 /* drafts from version 9 kept one market per count (a string) – turn them into lists */
 function pkFix(X) {
@@ -91,7 +92,10 @@ function pkLine(X, z, m) {
   var k = z.count + '|' + m, opts = pkOpts(m, z.count, X.cult), sel = (X.sel && X.sel[k]) || {}, o = opts[sel.opt || 0] || opts[0] || {}, e = sel.edit || {};
   var ins = sel.inside != null ? sel.inside : (pkSplit(o.inside)[0] || '');
   var g = function (f, v) { return e[f] != null ? e[f] : v; };
-  return { key: k, count: z.count, size: z.min && z.max ? z.min + '-' + z.max : '', market: m, code: g('code', o.code || ''), box: g('box', o.box || ''), pack: g('pack', o.pack || ''),
+  var pl = X.prev && X.prev.lines ? X.prev.lines.filter(function (q) { return q.count + '|' + q.market === k; })[0] : null;
+  var ln = { box: g('box', o.box || ''), pack: g('pack', o.pack || ''), inside: g('inside', ins), cpp: g('cpp', o.cpp || ''), code: g('code', o.code || '') };
+  var chg = !!(X.prev && (!pl || ['box', 'pack', 'inside', 'cpp', 'code'].some(function (f) { return String(pl[f] || '') !== String(ln[f] || ''); })));
+  return { chg: chg, key: k, count: z.count, size: z.min && z.max ? z.min + '-' + z.max : '', market: m, code: g('code', o.code || ''), box: g('box', o.box || ''), pack: g('pack', o.pack || ''),
     inside: g('inside', ins), cpp: g('cpp', o.cpp || ''), nospec: !opts.length, nopts: opts.length, nins: pkInsides(m, z.count, X.cult).length };
 }
 function pkLines(X) {
@@ -118,6 +122,10 @@ function pkDraw() {
 function pkSheetHtml() {
   var r = pkRules(), cur = pkCurPI(), h = '';
   if (PK.saved) h += '<div class="banner green">Saved ' + esc(dmy(PK.date)) + ' ' + esc(PK.cult) + '. Changing it makes a new version that must be signed again.</div>';
+  if (PK.prev) h += '<div class="banner grey"><b>Version ' + esc(PK.ver) + '</b> for ' + esc(PK.cult) + ' – started from the ' + esc(dmy(PK.prev.date)) + ' sheet (version ' + esc(PK.prev.ver) + (PK.prev.block ? ', ' + esc(PK.prev.block) : '') + '). Lines that differ are marked ●.' +
+    (PK.saved ? '' : ' <a href="#" onclick="pkCopyUndo();return false">Start empty instead</a>') + '</div>';
+  else if (PK.cult && !PK.saved) { var pv = pkPrevFor(PK.cult, PK.block); if (pv) h += '<div class="banner grey">Last ' + esc(PK.cult) + ' sheet: ' + esc(dmy(pv.date)) + ' (version ' + esc(Number(pv.ver) || 1) + '). <a href="#" onclick="pkCopyPrev(pkPrevFor(PK.cult, PK.block));pkDraw();return false">Start from it</a></div>'; }
+  if (toastPk) { h += '<div class="banner green">' + esc(toastPk) + '</div>'; toastPk = ''; }
   h += notToday(PK.date).replace('not today', PK.date > iso() ? 'tomorrow' : 'not today');
   h += '<div class="head2">' +
     '<div class="hf"><b>Date</b><div class="v" onclick="pkAskDate()">' + esc(dmy(PK.date)) + '</div></div>' +
@@ -146,7 +154,7 @@ function pkSheetHtml() {
     L.map(function (l) {
       var ch = function (n) { return n > 1 ? ' <span class="pill y">▾ ' + n + '</span>' : ''; };
       var k = esc(l.key), c = function (f, txt) { return '<td onclick="pkCell(\'' + k + '\',\'' + f + '\')">' + txt + ' <span style="color:#1f5f2e;font-size:13px">▾</span></td>'; };
-      return '<tr class="pkm-' + pkMarketIx(l.market) + '"><td onclick="pkEdit(\'' + k + '\')"><b>' + esc(l.count) + '</b></td><td onclick="pkEdit(\'' + k + '\')">' + esc(l.market) + '</td>' +
+      return '<tr class="pkm-' + pkMarketIx(l.market) + '"><td onclick="pkEdit(\'' + k + '\')"><b>' + (l.chg ? '<span style="color:#b3261e">●</span> ' : '') + esc(l.count) + '</b></td><td onclick="pkEdit(\'' + k + '\')">' + esc(l.market) + '</td>' +
         c('code', esc(l.code || '–')) + c('box', l.nospec && !l.box ? '<span style="color:#b00">choose</span>' : esc(l.box)) + c('pack', esc(l.pack || '–')) + c('inside', esc(l.inside || '–')) + c('cpp', esc(l.cpp || '–')) + '</tr>';
     }).join('') + '</table>' : '<div class="banner amber">Tick at least one count.</div>';
   h += '<h2>4. Notes for the line</h2><textarea id="pkNotes" oninput="PK.notes=this.value;pkSave()" placeholder="e.g. airfreight: shrivel sheets; colour up to PL3 photo 4">' + esc(PK.notes) + '</textarea>';
@@ -163,7 +171,7 @@ function pkRecentHtml() {
   return '<h2>Saved pack sheets</h2><div class="list">' + list.slice(0, 12).map(function (s) {
     var st = s.status && s.status !== 'Current' ? '<span class="pill y">' + esc(s.status.replace(/ by .*/, '')) + '</span> ' : '';
     var ack = s.ackBy ? '<span class="pill g">read: ' + esc(s.ackBy) + '</span>' : (s.status === 'Current' || !s.status ? '<span class="pill r">not signed yet</span>' : '');
-    return '<div>' + st + '<b>' + esc(dmy(s.date)) + ' · ' + esc(s.cult) + (s.block ? ' ' + esc(s.block) : '') + '</b> · ' + esc((s.markets || []).join(', ')) + ' · by ' + esc(s.by) + ' ' + ack +
+    return '<div>' + st + '<b>' + esc(dmy(s.date)) + ' · ' + esc(s.cult) + (s.block ? ' ' + esc(s.block) : '') + ' · v' + esc(Number(s.ver) || 1) + '</b> · ' + esc((s.markets || []).join(', ')) + ' · by ' + esc(s.by) + ' ' + ack +
       (s.local ? ' <span class="pill y">on this device</span>' : '') +
       '<div class="row" style="margin-top:6px"><button class="btn ghost" onclick="pkPrintId(\'' + esc(s.id) + '\')">Print</button>' +
       (!s.ackBy && (s.status === 'Current' || !s.status) ? '<button class="btn send" style="font-size:17px;padding:12px 18px" onclick="pkAck(\'' + esc(s.id) + '\')">Read &amp; understood – ' + esc(APP.user ? APP.user.name : '') + '</button>' : '') +
@@ -190,6 +198,27 @@ function pkAskDate() {
 }
 function pkSetDate(v) { if (!v || v > pkTomorrow()) v = iso(); PK.date = v; pkChanged(); closePop(); pkDraw(); }
 function pkCults() { var r = pkRules(), n = {}; (r ? r.blocks : []).forEach(function (b) { n[b.cult] = 1; }); return Object.keys(n).sort(); }
+/* ---- versions: the same cultivar is often packed 3-6 days in a row – start from the last sheet and change only what differs ---- */
+function pkPrevFor(cult, block) {
+  if (!cult) return null;
+  var mine = (block || '').split(/\s*\+\s*/).filter(String), last = lsGet('dfqcPackLast', {});
+  var all = pkAllSheets().concat(last[cult] ? [last[cult]] : []).filter(function (x) { return x.cult === cult && x.id !== PK.id && (x.lines || []).length && !/^Replaced/.test(x.status || ''); });
+  var ov = function (x) { return String(x.block || '').split(/\s*\+\s*/).some(function (b) { return mine.indexOf(b) >= 0; }); };
+  var newest = function (a, b) { return (b.date + (b.savedAt || '')) > (a.date + (a.savedAt || '')) ? 1 : -1; };
+  var same = all.filter(ov).sort(newest);
+  return same[0] || all.sort(newest)[0] || null;
+}
+function pkCopyPrev(x) {
+  if (!x) return;
+  var assign = {}, sel = {}, r = pkRules();
+  (x.lines || []).forEach(function (l) { (assign[l.count] = assign[l.count] || []).push(l.market); sel[l.count + '|' + l.market] = { edit: { box: l.box, pack: l.pack, inside: l.inside, cpp: l.cpp, code: l.code } }; });
+  PK.markets = (r ? r.markets : []).filter(function (m) { return (x.markets || []).indexOf(m) >= 0; });
+  PK.assign = assign; PK.sel = sel; PK.notes = x.notes || '';
+  PK.ver = (Number(x.ver) || 1) + 1;
+  PK.prev = { id: x.id, ver: Number(x.ver) || 1, date: x.date, block: x.block, lines: x.lines };
+  PK.fresh = false; pkChanged();
+}
+function pkCopyUndo() { var b = PK.block, c = PK.cult, d = PK.date; PK = pkBlank(); PK.block = b; PK.cult = c; PK.date = d; PK.fresh = false; pkSave(); pkDraw(); }
 function pkPickBlock() {
   var r = pkRules(), bl = r ? r.blocks : [], cur = PK.block ? PK.block.split(/\s*\+\s*/) : [];
   var h = '<div class="ptop"><div class="ptitle">Block</div><button class="btn ghost" onclick="closePop();pkDraw()">Done</button></div>' +
@@ -209,6 +238,7 @@ function pkTogBlock(i) {
   if (PK.cult && b.cult !== PK.cult) return; // one cultivar per sheet
   var k = a.indexOf(b.block); if (k >= 0) a.splice(k, 1); else a.push(b.block);
   PK.block = a.join(' + '); PK.cult = a.length ? b.cult : '';
+  if (PK.fresh && PK.cult && !PK.saved) { var pv = pkPrevFor(PK.cult, PK.block); if (pv) { pkCopyPrev(pv); toastPk = 'Copied from the ' + dmy(pv.date) + ' sheet (version ' + (Number(pv.ver) || 1) + '). Change only what is different.'; } }
   pkChanged(); pkPickBlock();
 }
 function pkClearBlocks() {
@@ -312,11 +342,12 @@ function pkFinish() {
   var cur = pkCurPI(), exp = PK.markets.some(function (m) { return /export|delecta/i.test(m); }) && L.some(function (l) { return /export|delecta/i.test(l.market); });
   PK.pi = exp && cur ? pkPiTxt(cur) : '';
   var d = { op: 'save', id: PK.id, date: PK.date, cult: PK.cult, block: PK.block, markets: PK.markets.filter(function (m) { return L.some(function (l) { return l.market === m; }); }),
-    pi: PK.pi, lines: L.map(function (l) { return { count: l.count, size: l.size, market: l.market, code: l.code, box: l.box, pack: l.pack, inside: l.inside, cpp: l.cpp }; }),
-    notes: PK.notes || '', by: APP.user.name, savedAt: new Date().toISOString() };
+    pi: PK.pi, lines: L.map(function (l) { return { count: l.count, size: l.size, market: l.market, code: l.code, box: l.box, pack: l.pack, inside: l.inside, cpp: l.cpp, chg: l.chg }; }),
+    notes: PK.notes || '', by: APP.user.name, savedAt: new Date().toISOString(), ver: PK.ver || 1, prevId: PK.prev ? PK.prev.id : '', prevVer: PK.prev ? PK.prev.ver : '' };
   var loc = lsGet('dfqcPackLocal', []).filter(function (s) { return s.id !== d.id && s.date >= iso(new Date(Date.now() - 10 * 864e5)); });
-  loc.push({ id: d.id, date: d.date, cult: d.cult, block: d.block, markets: d.markets, pi: d.pi, status: 'Current', by: d.by, ackBy: '', notes: d.notes, lines: d.lines, savedAt: d.savedAt });
-  lsSet('dfqcPackLocal', loc);
+  var mine = { id: d.id, date: d.date, cult: d.cult, block: d.block, markets: d.markets, pi: d.pi, status: 'Current', by: d.by, ackBy: '', notes: d.notes, lines: d.lines, savedAt: d.savedAt, ver: d.ver, prevVer: d.prevVer };
+  loc.push(mine); lsSet('dfqcPackLocal', loc);
+  var last = lsGet('dfqcPackLast', {}); last[d.cult] = mine; lsSet('dfqcPackLast', last); // kept for good: the next sheet of this cultivar starts from it
   var ack = lsGet('dfqcPackAck', {}); delete ack[d.id]; lsSet('dfqcPackAck', ack);
   // a changed sheet is sent again under the same ID; the outbox needs a fresh record ID each time
   var rec = JSON.parse(JSON.stringify(d)); rec.id = d.id; var qid = uid('PSV');
@@ -338,7 +369,7 @@ function pkOpenId(id) {
   var assign = {}, sel = {};
   (s.lines || []).forEach(function (l) { (assign[l.count] = assign[l.count] || []).push(l.market); sel[l.count + '|' + l.market] = { edit: { box: l.box, pack: l.pack, inside: l.inside, cpp: l.cpp, code: l.code } }; });
   var r = pkRules(), mk = (r ? r.markets : []).filter(function (m) { return (s.markets || []).indexOf(m) >= 0; });
-  PK = { id: s.id, date: s.date, cult: s.cult, block: s.block, markets: mk.length ? mk : (s.markets || []), assign: assign, sel: sel, notes: s.notes || '', pi: s.pi, saved: true };
+  PK = { id: s.id, date: s.date, cult: s.cult, block: s.block, markets: mk.length ? mk : (s.markets || []), assign: assign, sel: sel, notes: s.notes || '', pi: s.pi, saved: true, ver: Number(s.ver) || 1, prev: null, fresh: false };
   pkSave(); PKTAB = 'sheet'; pkDraw(); window.scrollTo(0, 0);
 }
 
@@ -355,16 +386,16 @@ function pkPrintHtml(s) {
   var exp = (s.lines || []).some(function (l) { return /export|delecta/i.test(l.market); }), loc = (s.lines || []).some(function (l) { return !/export|delecta/i.test(l.market); });
   var pal = r.pallets.filter(function (q) { var x = String(q.box).match(/(\d{2,3})/); var isExp = /export/i.test(q.use); return (isExp ? exp : loc) && (!x || mm[x[1]]); });
   var h = '<div class="pg"><h1>Packing Instruction</h1><div class="ph"><span>Date: <b>' + days[dd.getDay()] + ' ' + esc(dmy(s.date)) + '</b></span><span>Cultivar: <b>' + esc(s.cult) + '</b></span>' +
-    '<span>Block: <b>' + esc(s.block || '–') + '</b></span>' + (s.pi ? '<span>Export: <b>Delecta ' + esc(s.pi) + '</b></span>' : '') + '<span>Made by: <b>' + esc(s.by) + '</b></span></div>' +
+    '<span>Block: <b>' + esc(s.block || '–') + '</b></span><span>Version: <b>' + esc(Number(s.ver) || 1) + '</b></span>' + (s.pi ? '<span>Export: <b>Delecta ' + esc(s.pi) + '</b></span>' : '') + '<span>Made by: <b>' + esc(s.by) + '</b></span></div>' +
     '<table><tr><th>Count</th><th>Size (mm)</th><th>Market</th><th>Count code</th><th>Box</th><th>Packaging</th><th>Inside</th><th>Boxes / pallet</th></tr>' +
     (s.lines || []).map(function (l) {
-      return '<tr><td class="c">' + esc(l.count) + '</td><td>' + esc(l.size) + '</td><td class="c">' + esc(/export|delecta/i.test(l.market) ? 'EXPORT' : l.market) + '</td><td>' + esc(l.code || '–') + '</td><td>' + esc(l.box) + '</td><td>' + esc(l.pack) + '</td><td>' + esc(l.inside || '–') + '</td><td>' + esc(l.cpp) + '</td></tr>';
+      return '<tr><td class="c">' + (l.chg ? '● ' : '') + esc(l.count) + '</td><td>' + esc(l.size) + '</td><td class="c">' + esc(/export|delecta/i.test(l.market) ? 'EXPORT' : l.market) + '</td><td>' + esc(l.code || '–') + '</td><td>' + esc(l.box) + '</td><td>' + esc(l.pack) + '</td><td>' + esc(l.inside || '–') + '</td><td>' + esc(l.cpp) + '</td></tr>';
     }).join('') + '</table><div class="pf">';
   if (mat) h += '<table style="width:auto"><tr><th colspan="5">' + esc(s.cult) + ' – maturity (' + esc(mat.head) + ' head)</th></tr><tr><td>Brix ≥ ' + esc(mat.brix) + '</td><td>Min ' + esc(mat.pmin) + ' kg</td><td>Max ' + esc(mat.pmax) + ' kg</td><td>Optimum ' + esc(mat.popt) + ' kg</td></tr></table>';
   if (pal.length) h += '<table style="width:auto"><tr><th>Pallet</th><th>Barcode</th><th>Box</th><th>Boxes</th><th>Layers</th><th>Safety sheets</th><th>Strapping</th></tr>' +
     pal.map(function (q) { return '<tr><td>' + esc(q.pallet) + '</td><td>' + esc(q.barcode) + '</td><td>' + esc(q.box) + '</td><td>' + esc(q.cpp) + '</td><td>' + esc(q.layers) + '</td><td>' + esc(q.safety) + '</td><td>' + esc(q.strap) + '</td></tr>'; }).join('') + '</table>';
   if (s.notes) h += '<table style="width:auto;max-width:40%"><tr><th>Notes</th></tr><tr><td style="text-align:left">' + esc(s.notes).replace(/\n/g, '<br>') + '</td></tr></table>';
-  h += '</div><div class="st">Sheet ' + esc(s.id) + ' · read &amp; understood: ' + esc(s.ackBy || '____________________') + ' · this sheet replaces any earlier sheet for this date and cultivar · printed ' + esc(new Date().toLocaleString('en-GB').slice(0, 17)) + '</div></div>';
+  h += '</div><div class="st">Sheet ' + esc(s.id) + ' · read &amp; understood: ' + esc(s.ackBy || '____________________') + (s.prevVer ? ' · ● = changed since version ' + esc(s.prevVer) : '') + ' · this sheet replaces any earlier sheet for this date and cultivar · printed ' + esc(new Date().toLocaleString('en-GB').slice(0, 17)) + '</div></div>';
   return h;
 }
 
