@@ -193,20 +193,27 @@ function pkCults() { var r = pkRules(), n = {}; (r ? r.blocks : []).forEach(func
 function pkPickBlock() {
   var r = pkRules(), bl = r ? r.blocks : [], cur = PK.block ? PK.block.split(/\s*\+\s*/) : [];
   var h = '<div class="ptop"><div class="ptitle">Block</div><button class="btn ghost" onclick="closePop();pkDraw()">Done</button></div>' +
-    '<p class="note">The cultivar comes with the block. Tap more than one block of the same cultivar if they are packed together.</p>';
-  h += pkCults().map(function (c) {
+    (PK.cult ? '<p class="note">One cultivar per sheet: <b>' + esc(PK.cult) + '</b>. You can add more ' + esc(PK.cult) + ' blocks. To pack another cultivar, tap <b>Change cultivar</b> (or make a new sheet).</p>' +
+      '<div class="pbar" style="max-width:420px"><button class="btn ghost" onclick="pkClearBlocks()">Change cultivar</button></div>'
+      : '<p class="note">The cultivar comes with the block. After the first block you can only add blocks of the same cultivar.</p>');
+  var list = PK.cult ? [PK.cult] : pkCults();
+  h += list.map(function (c) {
     var mine = bl.filter(function (b) { return b.cult === c; });
-    return '<p style="margin:10px 0 4px;font-weight:bold' + (PK.cult && PK.cult !== c ? ';color:#888' : '') + '">' + esc(c) + '</p><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(110px,1fr))">' +
+    return '<p style="margin:10px 0 4px;font-weight:bold">' + esc(c) + '</p><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(110px,1fr))">' +
       mine.map(function (b) { return '<button class="k sm' + (cur.indexOf(b.block) >= 0 ? ' sel' : '') + '" style="height:56px;font-size:19px" onclick="pkTogBlock(' + bl.indexOf(b) + ')">' + esc(b.block) + '</button>'; }).join('') + '</div>';
   }).join('');
   popShow(h);
 }
 function pkTogBlock(i) {
   var b = pkRules().blocks[i], a = PK.block ? PK.block.split(/\s*\+\s*/) : [];
-  if (b.cult !== PK.cult) { a = [b.block]; if (PK.cult) PK.sel = {}; PK.cult = b.cult; } // another cultivar: start again with this block
-  else { var k = a.indexOf(b.block); if (k >= 0) a.splice(k, 1); else a.push(b.block); }
-  PK.block = a.join(' + '); if (!a.length) PK.cult = '';
+  if (PK.cult && b.cult !== PK.cult) return; // one cultivar per sheet
+  var k = a.indexOf(b.block); if (k >= 0) a.splice(k, 1); else a.push(b.block);
+  PK.block = a.join(' + '); PK.cult = a.length ? b.cult : '';
   pkChanged(); pkPickBlock();
+}
+function pkClearBlocks() {
+  if (pkLines().some(function (l) { return PK.sel[l.key]; }) && !confirm('Change cultivar? The box and packaging choices on this sheet go back to the usual.')) return;
+  PK.block = ''; PK.cult = ''; PK.sel = {}; pkChanged(); pkPickBlock();
 }
 function pkTogMarket(i) {
   var m = pkRules().markets[i], k = PK.markets.indexOf(m);

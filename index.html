@@ -331,6 +331,7 @@ function appUpdate() {
   if (!navigator.onLine) return toastOut('No signal – connect first, then update.');
   if (!('serviceWorker' in navigator)) return location.reload();
   toastOut('Looking for a newer version…');
+  var hn = el('homeNote'); if (hn && APP.view === 'home') hn.insertAdjacentHTML('afterbegin', '<div class="banner grey">Looking for a newer version… the app restarts by itself in a few seconds.</div>');
   navigator.serviceWorker.getRegistration().then(function (r) { return r ? r.update() : null; }).catch(function () {}).then(function () {
     setTimeout(function () { location.reload(); }, 6000);            // give the new files time to download, then restart the app
   });
@@ -340,7 +341,8 @@ function redraw() {
   el('who').textContent = APP.user ? '👤 ' + APP.user.name : 'Sign in';
   var n = el('homeNote');
   if (!APP.lists) n.innerHTML = '<div class="banner amber">Open the app once with signal so it can load the blocks and QC names.</div>';
-  else n.innerHTML = '<p class="note">Blocks and names loaded ' + esc(APP.lists.at.slice(0, 16).replace('T', ' ')) + '. Everything you save stays on this tablet until it has been sent. <span id="appVer"></span></p>';
+  else n.innerHTML = '<p class="note">Blocks and names loaded ' + esc(APP.lists.at.slice(0, 16).replace('T', ' ')) + '. Everything you save stays on this tablet until it has been sent. <span id="appVer"></span></p>' +
+    '<div class="pbar" style="max-width:420px"><button class="btn ghost" onclick="appUpdate()">⟳ Update the app</button></div>';
   if (window.pkHomeNote && APP.lists) n.innerHTML = pkHomeNote() + n.innerHTML;
   appVersion();
   if (APP.view === 'pk') pkDraw();

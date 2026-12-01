@@ -1,6 +1,6 @@
 // dreemFRUIT QC – offline cache. Change VERSION with every update so tablets pick up the new files.
 // Files are fetched past the browser's own cache, so an update is really new.
-var VERSION = 'dfqc-v10';
+var VERSION = 'dfqc-v11';
 var FILES = ['./', './index.html', './config.js', './label.js', './tally.js', './packsheet.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', function (e) {
