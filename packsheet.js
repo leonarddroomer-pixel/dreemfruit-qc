@@ -17,6 +17,8 @@ var toastPk = '';
     '.pkgrid th{font-size:14px}.pkl td{font-size:15px;height:40px;text-align:center}.pkl td.l{text-align:left;padding:2px 6px}' +
     '.pkm-0{background:#e6f0ff}.pkm-1{background:#ffe9e9}.pkm-2{background:#e9f7e9}.pkm-3{background:#f3f3f3}.pkm-4{background:#fff4d6}.pkm-5{background:#efe6ff}' +
     '.k.sel .sub{color:#e5f2e7}' +
+    '.pkx{border-collapse:collapse;width:100%;table-layout:auto}.pkx th,.pkx td{border:1px solid #555;padding:5px 4px;font-size:14px;height:auto;text-align:center}.pkx td{cursor:pointer}' +
+    '.pkx th.pkmh{font-size:16px;letter-spacing:.5px}.pkx .pkg{border-left:3px solid #111}.pkx td.pkn{background:#e9e7e1;cursor:default}.pkx tr.pkoff td{color:#999}.pkx .pkc{width:48px;font-size:17px}.pkx .pks{width:62px}.pkdd{color:#1f5f2e;font-size:11px}.pkchg{color:#b3261e}' +
     '.pktabs{display:flex;gap:8px;margin-bottom:10px}.pktabs .k{flex:1;height:50px;font-size:17px}' +
     '.pis div{padding:9px 0;border-top:1px solid #eee;font-size:15px}.pis a{color:#1f5f2e;font-weight:bold}' +
     '@media print{@page{size:A4 landscape;margin:9mm}body{background:#fff}.bar,.view,#ov{display:none!important}#pkPrint{display:block}' +
@@ -24,6 +26,7 @@ var toastPk = '';
     '#pkPrint{font-family:Arial,Helvetica,sans-serif;color:#000}#pkPrint h1{font-size:28px;text-align:left;margin:0 0 6px}' +
     '#pkPrint .ph{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 18px;font-size:16px;margin:0 0 10px}#pkPrint .ph b{font-size:20px}' +
     '#pkPrint table{width:100%;border-collapse:collapse;table-layout:auto}#pkPrint th,#pkPrint td{border:1px solid #000;padding:9px 5px;font-size:17px;height:auto;text-align:center;cursor:default}' +
+    '#pkPrint .pkx th,#pkPrint .pkx td{font-size:13px;padding:7px 3px}#pkPrint .pkx .pkc{font-size:20px}#pkPrint .pkx th.pkmh{font-size:17px}#pkPrint .pkx td.pkn{background:#ddd}#pkPrint *{-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
     '#pkPrint th{background:#e4e4e4}#pkPrint td.c{font-weight:bold;font-size:22px}#pkPrint .pf{display:flex;gap:10px;margin-top:10px;align-items:flex-start}' +
     '#pkPrint .pf table td,#pkPrint .pf table th{font-size:13px;padding:4px}#pkPrint .st{font-size:11px;margin-top:8px;border-top:1px dashed #555;padding-top:5px}';
   document.head.appendChild(s);
@@ -107,6 +110,43 @@ function pkLines(X) {
   return out;
 }
 
+/* ---- one row per count, a group of columns per market (like the Excel sheet the packers know) ---- */
+function pkIsExp(m) { return /export|delecta/i.test(m); }
+function pkGrid(lines, cult, click) {
+  var r = pkRules(), order = r ? r.markets : [];
+  var mk = []; lines.forEach(function (l) { if (mk.indexOf(l.market) < 0) mk.push(l.market); });
+  mk.sort(function (a, b) { var x = order.indexOf(a), y = order.indexOf(b); return (x < 0 ? 99 : x) - (y < 0 ? 99 : y); });
+  var cols = {}; mk.forEach(function (m) {
+    var ls = lines.filter(function (l) { return l.market === m; }), f = [];
+    if (pkIsExp(m) || ls.some(function (l) { return l.code; })) f.push(['code', 'Code']);
+    f.push(['box', 'Box'], ['pack', 'Packaging']);
+    if (pkIsExp(m) || ls.some(function (l) { return l.inside; })) f.push(['inside', 'Inside']);
+    f.push(['cpp', 'Per pallet']);
+    cols[m] = f;
+  });
+  var sizes = (r && r.sizes.length ? r.sizes : []).map(function (z) { return { count: String(z.count), size: z.min && z.max ? z.min + '-' + z.max : '' }; });
+  lines.forEach(function (l) { if (!sizes.some(function (z) { return z.count === String(l.count); })) sizes.push({ count: String(l.count), size: l.size || '' }); });
+  var h = '<table class="pkx"><tr><th rowspan="2" class="pkc">Count</th><th rowspan="2" class="pks">Size mm</th>' +
+    mk.map(function (m) { return '<th colspan="' + cols[m].length + '" class="pkm-' + pkMarketIx(m) + ' pkmh">' + esc(pkIsExp(m) ? 'EXPORT' : m) + '</th>'; }).join('') + '</tr><tr>' +
+    mk.map(function (m) { return cols[m].map(function (f, i) { return '<th class="pkm-' + pkMarketIx(m) + (i === 0 ? ' pkg' : '') + '">' + f[1] + '</th>'; }).join(''); }).join('') + '</tr>';
+  sizes.forEach(function (z) {
+    var any = lines.some(function (l) { return String(l.count) === z.count; });
+    if (!any && !click) return; // the printout shows packed counts only
+    h += '<tr' + (any ? '' : ' class="pkoff"') + '><td class="pkc"><b>' + esc(z.count) + '</b></td><td class="pks">' + esc(z.size) + '</td>';
+    mk.forEach(function (m) {
+      var l = lines.filter(function (x) { return String(x.count) === z.count && x.market === m; })[0];
+      cols[m].forEach(function (f, i) {
+        var cls = 'pkm-' + pkMarketIx(m) + (i === 0 ? ' pkg' : '');
+        if (!l) { h += '<td class="pkn' + (i === 0 ? ' pkg' : '') + '"></td>'; return; }
+        var v = l[f[0]] || '', txt = (i === 0 && l.chg ? '<span class="pkchg">●</span> ' : '') + (v ? esc(v) : (f[0] === 'box' && l.nospec ? '<span style="color:#b00">choose</span>' : '–'));
+        h += click ? '<td class="' + cls + '" onclick="pkCell(\'' + esc(l.key) + '\',\'' + f[0] + '\')">' + txt + ' <span class="pkdd">▾</span></td>' : '<td class="' + cls + '">' + txt + '</td>';
+      });
+    });
+    h += '</tr>';
+  });
+  return h + '</table>';
+}
+
 /* ---- screen ---- */
 function pkDraw() {
   var b = el('pkBody'); if (!b) return;
@@ -150,13 +190,7 @@ function pkSheetHtml() {
     }).join('') + '</table>';
   var L = pkLines();
   h += '<h2>3. Box and packaging <span class="sub">Tap a box, packaging, inside or per-pallet cell to see the choices (e.g. count 18: single layer 82mm or 35A double layer 127mm).</span></h2>';
-  h += L.length ? '<table class="pkl"><tr><th style="width:60px">Count</th><th>Market</th><th style="width:70px">Code</th><th>Box</th><th>Packaging</th><th>Inside</th><th style="width:80px">Per pallet</th></tr>' +
-    L.map(function (l) {
-      var ch = function (n) { return n > 1 ? ' <span class="pill y">▾ ' + n + '</span>' : ''; };
-      var k = esc(l.key), c = function (f, txt) { return '<td onclick="pkCell(\'' + k + '\',\'' + f + '\')">' + txt + ' <span style="color:#1f5f2e;font-size:13px">▾</span></td>'; };
-      return '<tr class="pkm-' + pkMarketIx(l.market) + '"><td onclick="pkEdit(\'' + k + '\')"><b>' + (l.chg ? '<span style="color:#b3261e">●</span> ' : '') + esc(l.count) + '</b></td><td onclick="pkEdit(\'' + k + '\')">' + esc(l.market) + '</td>' +
-        c('code', esc(l.code || '–')) + c('box', l.nospec && !l.box ? '<span style="color:#b00">choose</span>' : esc(l.box)) + c('pack', esc(l.pack || '–')) + c('inside', esc(l.inside || '–')) + c('cpp', esc(l.cpp || '–')) + '</tr>';
-    }).join('') + '</table>' : '<div class="banner amber">Tick at least one count.</div>';
+  h += L.length ? '<div style="overflow-x:auto">' + pkGrid(L, PK.cult, true) + '</div><p class="note">One row per count, a group of columns per market – the same layout as the printout. Tap a cell to choose. ● = changed since the last version.</p>' : '<div class="banner amber">Tick at least one count.</div>';
   h += '<h2>4. Notes for the line</h2><textarea id="pkNotes" oninput="PK.notes=this.value;pkSave()" placeholder="e.g. airfreight: shrivel sheets; colour up to PL3 photo 4">' + esc(PK.notes) + '</textarea>';
   h += '<div class="foot"><div class="msg" id="pkMsg"></div><button class="btn ghost" onclick="pkNew()">New sheet</button>' +
     '<button class="btn send" onclick="pkFinish()"' + (L.length && PK.cult ? '' : ' disabled') + '>Save &amp; print</button></div>';
@@ -387,10 +421,7 @@ function pkPrintHtml(s) {
   var pal = r.pallets.filter(function (q) { var x = String(q.box).match(/(\d{2,3})/); var isExp = /export/i.test(q.use); return (isExp ? exp : loc) && (!x || mm[x[1]]); });
   var h = '<div class="pg"><h1>Packing Instruction</h1><div class="ph"><span>Date: <b>' + days[dd.getDay()] + ' ' + esc(dmy(s.date)) + '</b></span><span>Cultivar: <b>' + esc(s.cult) + '</b></span>' +
     '<span>Block: <b>' + esc(s.block || '–') + '</b></span><span>Version: <b>' + esc(Number(s.ver) || 1) + '</b></span>' + (s.pi ? '<span>Export: <b>Delecta ' + esc(s.pi) + '</b></span>' : '') + '<span>Made by: <b>' + esc(s.by) + '</b></span></div>' +
-    '<table><tr><th>Count</th><th>Size (mm)</th><th>Market</th><th>Count code</th><th>Box</th><th>Packaging</th><th>Inside</th><th>Boxes / pallet</th></tr>' +
-    (s.lines || []).map(function (l) {
-      return '<tr><td class="c">' + (l.chg ? '● ' : '') + esc(l.count) + '</td><td>' + esc(l.size) + '</td><td class="c">' + esc(/export|delecta/i.test(l.market) ? 'EXPORT' : l.market) + '</td><td>' + esc(l.code || '–') + '</td><td>' + esc(l.box) + '</td><td>' + esc(l.pack) + '</td><td>' + esc(l.inside || '–') + '</td><td>' + esc(l.cpp) + '</td></tr>';
-    }).join('') + '</table><div class="pf">';
+    pkGrid(s.lines || [], s.cult, false) + '<div class="pf">';
   if (mat) h += '<table style="width:auto"><tr><th colspan="5">' + esc(s.cult) + ' – maturity (' + esc(mat.head) + ' head)</th></tr><tr><td>Brix ≥ ' + esc(mat.brix) + '</td><td>Min ' + esc(mat.pmin) + ' kg</td><td>Max ' + esc(mat.pmax) + ' kg</td><td>Optimum ' + esc(mat.popt) + ' kg</td></tr></table>';
   if (pal.length) h += '<table style="width:auto"><tr><th>Pallet</th><th>Barcode</th><th>Box</th><th>Boxes</th><th>Layers</th><th>Safety sheets</th><th>Strapping</th></tr>' +
     pal.map(function (q) { return '<tr><td>' + esc(q.pallet) + '</td><td>' + esc(q.barcode) + '</td><td>' + esc(q.box) + '</td><td>' + esc(q.cpp) + '</td><td>' + esc(q.layers) + '</td><td>' + esc(q.safety) + '</td><td>' + esc(q.strap) + '</td></tr>'; }).join('') + '</table>';
