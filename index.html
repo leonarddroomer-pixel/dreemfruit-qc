@@ -246,8 +246,18 @@ function post(body) {
 }
 function refreshLists(loud) {
   if (!navigator.onLine || !syncUrl()) { if (loud) toastOut('No signal – try again later.'); return Promise.resolve(); }
-  return post({ action: 'lists' }).then(function (d) {
+  var q = { action: 'lists' };
+  if (APP.user && APP.user.pin) { q.name = APP.user.name; q.pin = APP.user.pin; }   // v15: the full lists need a valid PIN
+  return post(q).then(function (d) {
     if (!d || !d.ok) throw new Error(d && d.error || 'no answer');
+    if (d.limited) {   // not signed in (or PIN no longer valid): only the names for the sign-in screen – keep everything else
+      APP.lists = APP.lists || { blocks: [], pdi: [], matRecent: [], label: null, labelError: '', tally: null, buy: [], pack: null };
+      APP.lists.staff = d.staff || [];
+      lsSet('dfqcLists', APP.lists);
+      if (loud) toastOut(APP.user ? 'Names updated – sign in again to update the blocks.' : 'Names updated ✓');
+      redraw();
+      return;
+    }
     APP.lists = { blocks: d.blocks || [], staff: d.staff || [], pdi: d.pdi || [], matRecent: d.matRecent || [], label: d.label || (APP.lists && APP.lists.label) || null, labelError: d.labelError || '', tally: d.tally || null, buy: d.buy || (APP.lists && APP.lists.buy) || [], pack: d.pack || (APP.lists && APP.lists.pack) || null, at: new Date().toISOString() };
     lsSet('dfqcLists', APP.lists);
     if (loud) toastOut('Blocks and names updated ✓');
@@ -375,7 +385,7 @@ function signPin(i) {
       if (navigator.onLine && syncUrl()) {
         el('pinMsg').textContent = 'Checking…';
         post({ action: 'check', name: name, pin: PIN }).then(function (r) {
-          if (r && r.ok) { setUser(u); } else { PIN = ''; draw(); el('pinMsg').textContent = 'Wrong PIN – try again.'; }
+          if (r && r.ok) { setUser(u); } else { PIN = ''; draw(); el('pinMsg').textContent = r && r.locked ? 'Too many wrong PINs – wait 15 minutes, then try again.' : 'Wrong PIN – try again.'; }
         }).catch(function () { setUser(u); });
       } else setUser(u);
       return;
@@ -384,7 +394,7 @@ function signPin(i) {
   };
   draw(); el('ov').className = 'show';
 }
-function setUser(u) { APP.user = u; lsSet('dfqcUser', u); closePop(); redraw(); go('home'); syncNow(false); }
+function setUser(u) { APP.user = u; lsSet('dfqcUser', u); closePop(); redraw(); go('home'); syncNow(false); refreshLists(false); }
 function needUser() { if (APP.user) return true; go('sign'); return false; }
 
 /* --- shared date picker: every screen fills in today by itself; tap the date to change it (not into the future) --- */
